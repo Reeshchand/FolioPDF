@@ -19,3 +19,18 @@ Download the repository as a ZIP, extract it and open **FolioPDF.html** in Chrom
 - Flattening and compression turn pages into images. Compression can increase file size. Merged files may retain active content. Exports have no added encryption.
 
 See [third-party notices](THIRD_PARTY_NOTICES.txt) or open **Help → Open-source notices** in the app.
+
+## Build for Android
+
+Use JDK 17, Gradle 8.11.1 and the Android SDK with platform 36. Point `ANDROID_HOME` at the SDK and run the following from the project root. The first build needs access to Gradle dependencies.
+
+```sh
+cd android
+gradle :app:assembleDebug
+```
+
+The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Use Android 10 or newer with an up-to-date System WebView. The build packages the desktop HTML as an app asset and removes the desktop helper connection from its content policy.
+
+Android uses the system document picker and requests neither Internet nor broad storage permissions. The app requests screenshot blocking and limits individual exports to 80 MB. Save before leaving the app. There is no background autosave.
+
+Keep signing keys private. A debug build cannot replace an installation signed with another key. Back up any exported files before switching installations.
