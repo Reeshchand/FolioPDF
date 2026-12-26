@@ -34,3 +34,30 @@ The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 Android uses the system document picker and requests neither Internet nor broad storage permissions. The app requests screenshot blocking and limits individual exports to 80 MB. Save before leaving the app. There is no background autosave.
 
 Keep signing keys private. A debug build cannot replace an installation signed with another key. Back up any exported files before switching installations.
+
+## Optional local summaries on desktop
+
+The built-in summary works offline without a model. To rewrite those excerpts locally, install [Python 3.10+](https://www.python.org/downloads/) and [Ollama](https://ollama.com/download). Set `OLLAMA_NO_CLOUD=1` in the Ollama service environment and restart Ollama for local-only use. Download the model once, then start the helper from the repository root.
+
+```sh
+ollama pull qwen2.5:3b
+python3 LocalAI.py
+```
+
+On Windows, use `py -3 LocalAI.py` for the second command. In the new browser tab, select **Summary → Rewrite with local Ollama**. The helper sends selected sentences and your focus topic to Ollama at `127.0.0.1:11434`. The model can make mistakes. Verify its claims against the cited pages. If it fails, the original excerpts remain available.
+
+Keep the temporary session URL private. Press Ctrl+C in the terminal to stop the helper.
+
+## Tests
+
+Run `python3 -m unittest discover -s tests -v` from the project root. The tests check embedded script hashes, notices, Android permissions and local helper access. They use a simulated model response and need no model download.
+
+With Node.js 20 or newer, run `node tests/pdf-engine.mjs` to test PDF creation, merging, rotation and export against the bundled engine.
+
+## Version history
+
+| Version | Included in this repository |
+| --- | --- |
+| v1.0.0 | Standalone desktop editor, English OCR and extractive summaries |
+| v2.0.0 | Android wrapper, document picker and Gradle project |
+| v3.0.0 | Optional local Ollama launcher and automated checks |
