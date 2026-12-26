@@ -20,6 +20,8 @@ public final class Main extends Activity {
  private final ExecutorService work=Executors.newSingleThreadExecutor();
  private final Semaphore flow=new Semaphore(0);
  private WebView browser;
+ private Gemini gemini;
+ private boolean ready;
  private WebMessagePort port;
  private int pending;
  private OutputStream output;
@@ -27,6 +29,7 @@ public final class Main extends Activity {
  private volatile boolean gone;
  @Override protected void onCreate(Bundle state){
   super.onCreate(state);
+  gemini = new Gemini(this, this::reply);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   WebView.setWebContentsDebuggingEnabled(false);
   android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
@@ -73,6 +76,36 @@ public final class Main extends Activity {
  private void error(){pending=0;reply("error");}
  private void receive(String msg){
   if(msg==null||gone||msg.length()>150000||!HOME.equals(browser.getUrl()))return;
+  if(msg.startsWith("ai:")){gemini.receive(msg);return;}
+  if(msg.startsWith("copy:")){
+   getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+    android.content.ClipData.newPlainText("Folio answer",msg.substring(5)));
+   return;
+  }
+  if(msg.startsWith("share:")){
+   try{
+    Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain");
+    share.putExtra(Intent.EXTRA_TEXT,msg.substring(6));
+    startActivity(Intent.createChooser(share,"Share selected text"));
+   }catch(Exception e){reply("shareError");}
+   return;
+  }
+  if(msg.equals("ready")&&!ready){
+   ready=true;
+   Intent incoming=getIntent();
+   String action=incoming.getAction();
+   if(!Intent.ACTION_VIEW.equals(action)&&!Intent.ACTION_SEND.equals(action))return;
+   reply("incoming");
+   try{
+    Uri uri=Intent.ACTION_VIEW.equals(action)?incoming.getData():incoming.getParcelableExtra(Intent.EXTRA_STREAM);
+    if(!valid(uri)||!"application/pdf".equals(incoming.getType())||
+       (incoming.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0){error();return;}
+    pending=OPEN;
+    ArrayList<Uri> files=new ArrayList<>();files.add(uri);
+    work.execute(()->read(files));
+   }catch(Exception e){error();}
+   return;
+  }
   if(msg.equals("ack")&&pending==OPEN){if(flow.availablePermits()==0)flow.release();return;}
   if(pending==SAVE&&output!=null){
    if(msg.equals("end")||msg.startsWith("chunk:")){
@@ -164,7 +197,7 @@ public final class Main extends Activity {
   }catch(Exception e){runOnUiThread(this::error);}
  }
  @Override protected void onDestroy(){
-  gone=true;work.shutdownNow();if(port!=null)port.close();
+  gone=true;gemini.destroy();work.shutdownNow();if(port!=null)port.close();
   if(output!=null)try{output.close();}catch(IOException ignored){}
   browser.destroy();super.onDestroy();
  }

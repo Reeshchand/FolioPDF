@@ -4,6 +4,7 @@ import http.client
 import json
 from pathlib import Path
 import re
+import os
 import threading
 import unittest
 from unittest.mock import patch
@@ -29,7 +30,12 @@ class OfflineApp(unittest.TestCase):
 
     def test_android_permissions(self):
         manifest = ElementTree.parse(ROOT / 'android/app/src/main/AndroidManifest.xml')
-        self.assertFalse(manifest.findall('uses-permission'))
+        permissions = [node.attrib['{http://schemas.android.com/apk/res/android}name']
+                       for node in manifest.findall('uses-permission')]
+        self.assertEqual(permissions, ['android.permission.INTERNET'])
+        for ext in ('js', 'css'):
+            self.assertIn((ROOT / 'web' / ('reader.' + ext)).read_text(encoding='utf-8'),
+                          LocalAI.HTML.decode('utf-8'))
 
 
 class SummaryService(unittest.TestCase):
@@ -66,3 +72,28 @@ class SummaryService(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(data)['text'], 'Example [1]')
         generate.assert_called_once_with('Example sentence.', '', 4)
+
+    @patch.dict(os.environ, {'GEMINI_API_KEY': ''})
+    def test_key_required(self):
+        self.assertEqual(self.request('POST', LocalAI.BASE + 'gemini')[0], 428)
+        self.assertEqual(self.request('POST', LocalAI.BASE + 'gemini', Origin='https://example.org')[0], 403)
+
+    @patch.dict(os.environ, {'GEMINI_API_KEY': 'test-only'})
+    @patch('LocalAI.http.client.HTTPSConnection')
+    def test_gemini_text_transport(self, connection):
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"candidates":[{"content":{"parts":[{"text":"Sample [p. 2]"}]}}]}'
+        body = {"systemInstruction":{"parts":[{"text":"Answer using the source"}]},
+                "contents":[{"parts":[{"text":"Example content"}]}]}
+        result = LocalAI.gemini(body)
+        self.assertEqual(result, (200, response.read.return_value))
+        method, route, data, headers = connection.return_value.request.call_args.args
+        self.assertEqual(method, 'POST')
+        self.assertTrue(route.endswith(':generateContent'))
+        self.assertEqual(headers['x-goog-api-key'], 'test-only')
+        self.assertNotIn(b'test-only', data)
+        self.assertIn(b'Example content', data)
+        for status in [400, 401, 403, 429, 503]:
+            response.status = status
+            self.assertEqual(LocalAI.gemini(body), (status, b''))

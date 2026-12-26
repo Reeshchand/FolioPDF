@@ -1,6 +1,7 @@
 """Optional desktop-only local AI launcher for Folio PDF. Python 3.10+."""
 import http.client
 import json
+import os
 import secrets
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +35,36 @@ def generate(summary, focus, points):
     finally:
         conn.close()
 
+def gemini(data):
+    """Send only a single text request to the fixed Gemini endpoint."""
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        return 428, b""
+    source = data["contents"][0]["parts"][0]["text"]
+    system = data["systemInstruction"]["parts"][0]["text"]
+    if (not isinstance(source, str) or not isinstance(system, str)
+            or len(source) > 640000 or len(system) > 4096):
+        return 400, b""
+    payload = {"contents": [{"role": "user", "parts": [{"text": source}]}],
+               "systemInstruction": {"parts": [{"text": system}]},
+               "generationConfig": {"maxOutputTokens": 4096}}
+    conn = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=120)
+    try:
+        conn.request("POST", "/v1beta/models/gemini-3.1-flash-lite:generateContent",
+                     json.dumps(payload).encode(), {"Content-Type": "application/json",
+                                                   "x-goog-api-key": key})
+        response = conn.getresponse()
+        if response.status != 200:
+            return (response.status if 400 <= response.status < 600 else 502), b""
+        body = response.read(500001)
+        if len(body) > 500000:
+            return 502, b""
+        json.loads(body)
+        return 200, body
+    finally:
+        conn.close()
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
     def log_message(self, *args):
@@ -53,16 +84,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(404)
         self.answer(200, HTML, "text/html")
     def do_POST(self):
-        if (self.path != BASE+"summarize" or self.headers.get("Host") != self.server.authority
+        if (self.path not in (BASE+"summarize", BASE+"gemini") or self.headers.get("Host") != self.server.authority
                 or self.headers.get("Origin") != "http://"+self.server.authority
                 or self.headers.get("X-Folio") != "local"
                 or self.headers.get_content_type() != "application/json"):
             return self.answer(403)
         try:
             size = int(self.headers["Content-Length"])
-            if not 1 <= size <= 48000:
+            cloud = self.path == BASE+"gemini"
+            if not 1 <= size <= (4000000 if cloud else 48000):
                 return self.answer(413)
             data = json.loads(self.rfile.read(size))
+            if cloud:
+                code, body = gemini(data)
+                return self.answer(code, body, "application/json")
             summary, focus, n = data["summary"], data["focus"], data["n"]
             if (not isinstance(summary,str) or len(summary)>10000 or not isinstance(focus,str)
                     or len(focus)>100 or n not in (4,8,16)):
